@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кто громче?</title>
+<script src="/socket.io/socket.io.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+:root{--cyan:#36f5ff;--pink:#ff36c7;--violet:#8a4dff;--bg:#080817}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -20%,#30205f 0,#10102a 45%,var(--bg) 80%);color:#fff;font-family:system-ui,Arial,sans-serif;min-height:100vh}
+header{text-align:center;padding:22px 12px 12px}h1{font-size:clamp(2rem,6vw,4.5rem);margin:0;color:#fff;text-shadow:0 0 12px var(--cyan),0 0 32px var(--pink);letter-spacing:.04em}.sub{color:#b9c3ff;margin-top:5px}
+main{max-width:1200px;margin:auto;padding:14px}.panel{background:#12122bdc;border:1px solid #514a9a;border-radius:20px;padding:18px;box-shadow:0 0 24px #573d9b44;margin:12px 0}
+button,input{font:inherit;border-radius:12px;padding:13px 16px;border:1px solid #7164c7}button{background:linear-gradient(100deg,#743cff,#ed32bd);color:white;font-weight:800;cursor:pointer;box-shadow:0 0 18px #b03dff55}button:disabled{opacity:.4;cursor:not-allowed}input{background:#09091b;color:white;width:100%;margin:10px 0}
+.hidden{display:none!important}.center{text-align:center}.join{max-width:440px;margin:40px auto}.muted{color:#aab0d8}.status{color:var(--cyan);font-weight:700}.top{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+#qrcode{background:white;display:inline-block;padding:12px;border-radius:12px;margin:10px}#bars{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.player{background:#0b0b20;border:1px solid #37336f;border-radius:14px;padding:12px;min-width:0}.phead{display:flex;justify-content:space-between;gap:8px;margin-bottom:9px}.track{height:17px;background:#26264b;border-radius:99px;overflow:hidden}.fill{height:100%;width:0;background:linear-gradient(90deg,var(--cyan),#8c5aff,var(--pink));box-shadow:0 0 15px var(--cyan);transition:width .12s}.score{font-variant-numeric:tabular-nums;color:#fff}.big{font-size:clamp(2.4rem,8vw,5rem);font-weight:900;color:var(--cyan);text-shadow:0 0 22px #20dfff}.winner{font-size:clamp(1.8rem,5vw,3.5rem);color:#ffe66d;text-shadow:0 0 25px #ffae00}.micbtn{width:100%;font-size:1.2rem;margin-top:12px}.note{font-size:.9rem;line-height:1.45;color:#aeb4dc}
+</style>
+</head>
+<body>
+<header><h1>КТО ГРОМЧЕ?</h1><div class="sub">NEON PARTY BATTLE · до 100 участников</div></header>
+<main>
+<section id="host" class="hidden">
+ <div class="panel top"><div><div class="status">ПАНЕЛЬ ВЕДУЩЕГО</div><div class="muted" id="hostStatus">Ожидание участников</div></div><div><button id="start">СТАРТ · 12 СЕК</button> <button id="reset">СБРОС</button></div></div>
+ <div class="panel center"><div class="muted">СКАНИРУЙТЕ QR-КОД, ЧТОБЫ ВОЙТИ</div><div id="qrcode"></div><div id="joinUrl" class="status"></div><div class="muted" id="count">0 / 100 участников</div></div>
+ <div class="panel center"><div class="muted">ОСТАЛОСЬ</div><div class="big" id="timer">—</div><div id="winner" class="winner"></div></div>
+ <div id="bars"></div>
+</section>
+<section id="guest" class="panel join hidden center">
+ <div class="status">УЧАСТНИК ИГРЫ</div><h2>Подключись к битве!</h2>
+ <div id="joinForm"><input id="name" maxlength="18" placeholder="Твоё имя"><button id="joinBtn" class="micbtn">ПРИСОЕДИНИТЬСЯ</button></div>
+ <div id="play" class="hidden"><div id="guestState" class="status">Ждём начала раунда…</div><div class="big" id="myScore">0</div><div class="muted">Твой результат</div><button id="mic" class="micbtn">🎤 ВКЛЮЧИТЬ МИКРОФОН</button><p class="note">Разреши доступ к микрофону. Данные звука анализируются прямо в браузере; аудио не записывается и не отправляется — передаётся только уровень громкости.</p></div>
+ <div id="err" class="note"></div>
+</section>
+</main>
+<script>
+const params=new URLSearchParams(location.search), hostKey=params.get("host");
+const isHost=!!hostKey;
+const socket=io({auth:{hostKey:hostKey||""}});
+const $=id=>document.getElementById(id);
+let joined=false, audioCtx, analyser, source, stream, meterTimer, latest=[];
+if(isHost){
+ $('host').classList.remove('hidden');
+ const url=location.origin+location.pathname;
+ $('joinUrl').textContent=url;
+ new QRCode($('qrcode'),{text:url,width:190,height:190,colorDark:"#09091b",colorLight:"#ffffff"});
+ $('start').onclick=()=>socket.emit('host-start');
+ $('reset').onclick=()=>socket.emit('host-reset');
+}else $('guest').classList.remove('hidden');
+
+$('joinBtn')?.addEventListener('click',()=>socket.emit('join',$('name').value));
+socket.on('joined',()=>{joined=true;$('joinForm').classList.add('hidden');$('play').classList.remove('hidden')});
+socket.on('join-error',m=>$('err').textContent=m);
+$('mic')?.addEventListener('click',enableMic);
+
+async function enableMic(){
+ try{
+  if(!window.isSecureContext && location.hostname!=="localhost") throw new Error("Для микрофона нужен HTTPS. Откройте защищённую ссылку.");
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false});
+  audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  analyser=audioCtx.createAnalyser();analyser.fftSize=2048;
+  source=audioCtx.createMediaStreamSource(stream);source.connect(analyser);
+  $('mic').disabled=true;$('mic').textContent="🎤 МИКРОФОН ВКЛЮЧЁН";
+  const data=new Uint8Array(analyser.fftSize);
+  meterTimer=setInterval(()=>{
+   analyser.getByteTimeDomainData(data);
+   let sum=0;for(let i=0;i<data.length;i++){let v=(data[i]-128)/128;sum+=v*v}
+   let rms=Math.sqrt(sum/data.length);
+   // Map RMS to a practical shout meter. This is relative to each phone's microphone.
+   let level=Math.max(0,Math.min(100,(20*Math.log10(rms+0.00001)+60)*2.15));
+   socket.emit('loudness',level);
+  },100);
+ }catch(e){$('err').textContent=e.message||"Не удалось включить микрофон."}
+}
+socket.on('state',s=>{
+ if(isHost){
+  $('count').textContent=`${s.players.length} / 100 участников`;
+  $('hostStatus').textContent=s.game.state==="playing"?"РАУНД ИДЁТ — КРИЧИТЕ!":s.game.state==="finished"?"Раунд завершён":"Ожидание участников";
+  $('start').disabled=s.game.state==="playing"||!s.players.length;
+  $('timer').textContent=s.game.state==="lobby"?"ГОТОВЫ?":s.game.state==="finished"?"ФИНИШ":Math.max(0,Math.ceil((s.game.endsAt-Date.now())/1000))+" сек";
+  const sorted=[...s.players].sort((a,b)=>b.score-a.score);
+  $('bars').innerHTML=sorted.map((p,i)=>`<div class="player"><div class="phead"><b>${i+1}. ${escapeHtml(p.name)}</b><span class="score">${p.score.toFixed(1)}</span></div><div class="track"><div class="fill" style="width:${Math.min(100,p.score/1.8)}%"></div></div><div class="muted">Громкость: ${p.level}%</div></div>`).join('');
+  $('winner').textContent=s.game.state==="finished"&&sorted.length?`🏆 ПОБЕДИТЕЛЬ: ${sorted[0].name} — ${sorted[0].score.toFixed(1)}`:"";
+ }else if(joined){
+  const me=s.players.find(p=>p.id===socket.id);
+  if(me)$('myScore').textContent=me.score.toFixed(1);
+  $('guestState').textContent=s.game.state==="playing"?"🔥 КРИЧИ ГРОМЧЕ!":s.game.state==="finished"?"Раунд завершён!":"Ждём начала раунда…";
+ }
+});
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+setInterval(()=>{if(isHost&&$('timer')){const el=$('timer');/* live countdown refreshed by server state */}},250);
+</script>
+</body></html>
