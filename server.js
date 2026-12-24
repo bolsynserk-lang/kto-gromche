@@ -75,7 +75,7 @@ let roundTimer;
 function startRound() {
   if (game.state === "playing") return;
   clearTimeout(roundTimer);
-  game = { state: "playing", startedAt: Date.now(), endsAt: Date.now()+12000, duration: 12, round: game.round+1 };
+  game = { state: "playing", startedAt: Date.now(), endsAt: Date.now()+60000, duration: 12, round: game.round+1 };
   for (const p of players.values()) { p.score = 0; p.level = 0; }
   broadcast();
   roundTimer = setTimeout(() => {
@@ -83,7 +83,7 @@ function startRound() {
     game.endsAt = Date.now();
     for (const p of players.values()) p.level = 0;
     broadcast();
-  }, 12000);
+  }, 60000);
 }
 io.use((socket, next) => {
   const key = socket.handshake.auth && socket.handshake.auth.hostKey;
