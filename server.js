@@ -10,7 +10,7 @@ app.use(express.static(path.join(__dirname, "public")));
 
 const PORT = process.env.PORT || 3000;
 const players = new Map();
-let game = { state: "lobby", startedAt: null, endsAt: null, duration: 12, round: 0 };
+let game = { state: "lobby", startedAt: null, endsAt: null, duration: 60, round: 0 };
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 
 function snapshot() {
@@ -45,7 +45,7 @@ io.on("connection", socket => {
     // Client sends normalized RMS-based level 0..100. Smooth peaks to reduce jitter.
     const value = clamp(Number(raw) || 0, 0, 100);
     p.level = p.level * 0.35 + value * 0.65;
-    p.score += Math.max(0, p.level - 60) * 0.018;
+    p.score += Math.max(0, p.level - 12) * 0.018;
     broadcast();
   });
 
