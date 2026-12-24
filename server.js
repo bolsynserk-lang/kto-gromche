@@ -45,7 +45,7 @@ io.on("connection", socket => {
     // Client sends normalized RMS-based level 0..100. Smooth peaks to reduce jitter.
     const value = clamp(Number(raw) || 0, 0, 100);
     p.level = p.level * 0.35 + value * 0.65;
-    p.score += Math.max(0, p.level - 12) * 0.018;
+    p.score += Math.max(0, p.level - 12) * 0.04;
     broadcast();
   });
 
